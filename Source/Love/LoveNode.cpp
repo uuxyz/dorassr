@@ -1679,33 +1679,83 @@ std::string maskLoveShaderInactiveStage(std::string_view source, bool vertex)
 	};
 	std::vector<Conditional> stack;
 	bool active = true;
+	auto trim = [](std::string_view text) {
+		while (!text.empty()
+			&& (text.front() == ' ' || text.front() == '\t' || text.front() == '\r'))
+			text.remove_prefix(1);
+		while (!text.empty()
+			&& (text.back() == ' ' || text.back() == '\t' || text.back() == '\r'))
+			text.remove_suffix(1);
+		return text;
+	};
+	auto identifier = [](std::string_view text, std::string_view &rest) {
+		std::size_t length = 0;
+		while (length < text.size()
+			&& (std::isalnum(static_cast<unsigned char>(text[length]))
+				|| text[length] == '_'))
+			++length;
+		rest = text.substr(length);
+		return text.substr(0, length);
+	};
+	// This loop runs once per shader line. It used to build three std::regex
+	// objects per line, which cost seconds per shader on the handheld CPU;
+	// parse the handful of stage directives directly instead.
 	std::size_t lineStart = 0;
 	while (lineStart < masked.size())
 	{
 		const std::size_t lineEnd = masked.find('\n', lineStart);
 		const std::size_t end = lineEnd == std::string::npos ? masked.size() : lineEnd;
-		const std::string line = masked.substr(lineStart, end - lineStart);
-		std::smatch match;
+		std::string_view line = trim(std::string_view(masked).substr(lineStart, end - lineStart));
 		bool directive = false;
-		if (std::regex_match(line, match,
-				std::regex(R"(^\s*#\s*(?:ifdef\s+|if\s+defined\s*\(\s*)(VERTEX|PIXEL)\s*\)?\s*$)")))
+		if (!line.empty() && line.front() == '#')
 		{
-			const bool condition = match[1].str() == "VERTEX" ? vertex : !vertex;
-			stack.push_back({active, condition});
-			active = active && condition;
-			directive = true;
-		}
-		else if (std::regex_match(line, std::regex(R"(^\s*#\s*else\s*$)")) && !stack.empty())
-		{
-			const auto &conditional = stack.back();
-			active = conditional.parentActive && !conditional.condition;
-			directive = true;
-		}
-		else if (std::regex_match(line, std::regex(R"(^\s*#\s*endif\s*$)")) && !stack.empty())
-		{
-			active = stack.back().parentActive;
-			stack.pop_back();
-			directive = true;
+			line = trim(line.substr(1));
+			std::string_view rest;
+			const std::string_view word = identifier(line, rest);
+			rest = trim(rest);
+			if (word == "ifdef")
+			{
+				std::string_view tail;
+				const std::string_view macro = identifier(rest, tail);
+				if (trim(tail).empty() && (macro == "VERTEX" || macro == "PIXEL"))
+				{
+					const bool condition = macro == "VERTEX" ? vertex : !vertex;
+					stack.push_back({active, condition});
+					active = active && condition;
+					directive = true;
+				}
+			}
+			else if (word == "if" && rest.starts_with("defined"))
+			{
+				rest = trim(rest.substr(7));
+				if (!rest.empty() && rest.front() == '(')
+				{
+					rest = trim(rest.substr(1));
+					std::string_view tail;
+					const std::string_view macro = identifier(rest, tail);
+					tail = trim(tail);
+					if (!tail.empty() && tail.front() == ')') tail = trim(tail.substr(1));
+					if (tail.empty() && (macro == "VERTEX" || macro == "PIXEL"))
+					{
+						const bool condition = macro == "VERTEX" ? vertex : !vertex;
+						stack.push_back({active, condition});
+						active = active && condition;
+						directive = true;
+					}
+				}
+			}
+			else if (word == "else" && rest.empty() && !stack.empty())
+			{
+				const auto &conditional = stack.back();
+				active = conditional.parentActive && !conditional.condition;
+				directive = true;
+			}
+			else if (word == "endif" && rest.empty() && !stack.empty())
+			{
+				active = stack.back().parentActive;
+				stack.pop_back();
+				directive = true;
+			}
 		}
 		if (directive || !active)
 			for (std::size_t index = lineStart; index < end; ++index)
@@ -3119,10 +3169,12 @@ bool translateLoveShaderStage(std::string_view source, bool vertex,
 		return false;
 	}
 	// `texture` is a legal and very common Love effect parameter name, but it is
-	// a reserved token in the HLSL emitted by bgfx shaderc. Rename the identifier
-	// before cross-compilation while preserving texture2D and other longer names.
-	if (!vertex)
-		body = std::regex_replace(body, std::regex(R"(\btexture\b(?!\s*\())"), "loveTexture");
+	// a reserved token in the HLSL emitted by bgfx shaderc, and GLSL ES has no
+	// texture2D so bgfx's GLES output turns `texture2D(texture, uv)` into
+	// `texture(texture, uv)` -- a call through a sampler variable. Rename the
+	// identifier in BOTH stages (Love compiles the file twice, with and without
+	// VERTEX defined) while preserving texture2D and other longer names.
+	body = std::regex_replace(body, std::regex(R"(\btexture\b(?!\s*\())"), "loveTexture");
 	translated.uniforms.clear();
 	translated.attributes.clear();
 	translated.warnings.clear();
