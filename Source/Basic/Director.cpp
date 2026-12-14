@@ -31,6 +31,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include "Input/Keyboard.h"
 #include "Input/TouchDispather.h"
 #include "Node/Node.h"
+#include "Node/DrawNode.h"
 #include "Node/Sprite.h"
 #include "Render/RenderTarget.h"
 #include "Node/Node3D.h"
@@ -73,7 +74,9 @@ Director::Director()
 	, _nvgDirty(false)
 	, _paused(false)
 	, _stoped(false)
-	, _nvgContext(nullptr) { }
+	, _nvgContext(nullptr) {
+	_pointerEnabled = std::getenv("DORA_VIRTUAL_POINTER") != nullptr;
+}
 
 Director::~Director() {
 	cleanup();
@@ -329,6 +332,91 @@ bool Director::init() {
 	return true;
 }
 
+void Director::updateVirtualPointer(double deltaTime) {
+	if (!_pointerEnabled) return;
+	const auto size = SharedApplication.getBufferSize();
+	if (size.width <= 0 || size.height <= 0) return;
+	if (!_pointerReady) {
+		_pointerPos = Vec2{size.width * 0.5f, size.height * 0.5f};
+		_pointerNode = Node::create();
+		auto draw = DrawNode::create();
+		_pointerNode->addChild(draw);
+		_pointerNode->addTo(getSystemUI(), 100000);
+		_pointerDraw = draw;
+		_pointerReady = true;
+		SDL_HideCursor();
+	}
+
+	int controllerId = 0;
+	auto ids = SharedController.getControllerIds();
+	if (!ids.empty()) controllerId = ids.front();
+
+	float ax = SharedController.getAxis(controllerId, "leftx"_slice);
+	float ay = SharedController.getAxis(controllerId, "lefty"_slice);
+	if (std::abs(ax) < 0.12f) ax = 0.0f;
+	if (std::abs(ay) < 0.12f) ay = 0.0f;
+
+	bool moved = false;
+	if (ax != 0.0f || ay != 0.0f) {
+		const float step = 520.0f * s_cast<float>(deltaTime);
+		_pointerPos.x = std::max(0.0f, std::min(size.width - 1.0f, _pointerPos.x + ax * step));
+		_pointerPos.y = std::max(0.0f, std::min(size.height - 1.0f, _pointerPos.y + ay * step));
+		moved = true;
+	}
+
+	// L3/R3 are mouse buttons for the virtual pointer: use the held state, not
+	// the "pressed this frame" edge, or every click becomes a one-frame tap and
+	// drag/hold is impossible.
+	const bool left = SharedController.isButtonPressed(controllerId, "leftstick"_slice);
+	const bool right = SharedController.isButtonPressed(controllerId, "rightstick"_slice);
+
+	if (moved) {
+		SDL_Event event{};
+		event.type = SDL_EVENT_MOUSE_MOTION;
+		event.motion.which = 0;
+		event.motion.x = s_cast<Sint32>(_pointerPos.x);
+		event.motion.y = s_cast<Sint32>(_pointerPos.y);
+		event.motion.state = (left ? SDL_BUTTON_LMASK : 0) | (right ? SDL_BUTTON_RMASK : 0);
+		SDL_PushEvent(&event);
+	}
+
+	auto pushButton = [&](bool down, Uint8 button) {
+		SDL_Event event{};
+		event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+		event.button.which = 0;
+		event.button.button = button;
+		event.button.down = down;
+		event.button.clicks = 1;
+		event.button.x = s_cast<Sint32>(_pointerPos.x);
+		event.button.y = s_cast<Sint32>(_pointerPos.y);
+		SDL_PushEvent(&event);
+	};
+	if (left != _pointerLeft) {
+		pushButton(left, SDL_BUTTON_LEFT);
+		_pointerLeft = left;
+	}
+	if (right != _pointerRight) {
+		pushButton(right, SDL_BUTTON_RIGHT);
+		_pointerRight = right;
+	}
+
+	auto* draw = _pointerDraw.get();
+	draw->clear();
+	const float cx = _pointerPos.x - size.width * 0.5f;
+	const float cy = size.height * 0.5f - _pointerPos.y;
+	const Vec2 verts[] = {
+		{cx, cy},
+		{cx, cy - 15.0f},
+		{cx + 4.0f, cy - 11.0f},
+		{cx + 7.0f, cy - 16.0f},
+		{cx + 9.0f, cy - 15.0f},
+		{cx + 6.0f, cy - 10.0f},
+		{cx + 11.0f, cy - 10.0f},
+	};
+	draw->drawPolygon(verts, 7, Color(0xFFFFFFFFu), 1.0f, Color(0xFF101014u));
+	SDL_HideCursor();
+}
+
 void Director::handleTouchEvents() {
 	/* handle system ui touch before every other layer */
 	if (registerTouchHandler(_systemUI)) {
@@ -414,6 +502,8 @@ void Director::doLogic() {
 	_systemScheduler->update(deltaTime);
 
 	if (_paused) return;
+
+	updateVirtualPointer(deltaTime);
 
 	/* update game logic */
 	SharedImGui.begin();

@@ -23,6 +23,7 @@ class Node3D;
 class View3D;
 class Sprite;
 class Camera;
+class DrawNode;
 class RenderTarget;
 class UITouchHandler;
 class Listener;
@@ -212,6 +213,17 @@ private:
 	std::stack<Own<ViewProject>> _viewProjs;
 	NVGcontext* _nvgContext;
 	Matrix _currentViewProj;
+
+	// Gamepad-driven virtual pointer, drawn by the engine above every layer.
+	void updateVirtualPointer(double deltaTime);
+	Ref<Node> _pointerNode;
+	Ref<DrawNode> _pointerDraw;
+	Vec2 _pointerPos;
+	bool _pointerEnabled = false;
+	bool _pointerReady = false;
+	bool _pointerLeft = false;
+	bool _pointerRight = false;
+
 	SINGLETON_REF(Director, EffekManager, FontManager, LuaEngine, BGFXDora, Application);
 };
 
