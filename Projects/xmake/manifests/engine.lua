@@ -57,6 +57,7 @@ function main()
     "Source/Lua/LuaEngine.cpp",
     "Source/Lua/LuaRemixVoice.cpp",
     "Source/Lua/LuaMotion.cpp",
+    "Source/Lua/LuaCameraInput.cpp",
     "Source/Lua/QrImage.cpp",
     "Source/3rdParty/quirc/decode.c",
     "Source/3rdParty/quirc/identify.c",

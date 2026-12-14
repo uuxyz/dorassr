@@ -202,6 +202,13 @@ target("Dora")
         end
     end)
 
+    if is_plat("macosx", "iphoneos") then
+        add_files(rootpath("Source/Lua/AppleCamera.mm"), {force = {mxxflags = {"-fobjc-arc"}}})
+        add_frameworks("AVFoundation", "CoreMedia", "CoreVideo", "CoreImage", "CoreGraphics")
+    elseif is_plat("windows") then
+        add_files(rootpath("Source/Lua/WindowsCamera.cpp"))
+        add_syslinks("mf", "mfplat", "mfreadwrite", "mfuuid", "ole32")
+    end
     if is_plat("macosx") then
         if os.getenv("DORA_BUILD_LIBGODOT_METAL_PROBE") == "1" then
             set_targetdir(rootpath("build/godot-metal-probe/dora"))

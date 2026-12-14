@@ -27,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include "Lua/QrImage.h"
 #include "Lua/LuaRemixVoice.h"
 namespace Dora { int luaopen_dora_motion(lua_State* L); }
+namespace Dora { int luaopen_dora_camera_input(lua_State* L); }
 #endif
 #include "Node/Node.h"
 #include "Support/Value.h"

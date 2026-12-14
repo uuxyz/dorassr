@@ -101,6 +101,25 @@ public class MainActivity extends DoraSDLActivity {
 	private static final long MAX_GAME_BYTES = 256L * 1024 * 1024;
 	private static final Map<Long, HttpsURLConnection> remixVoiceUploads = new ConcurrentHashMap<>();
 	@Keep
+	private static final int REQUEST_CAPTURE_CAMERA = 39152;
+	private CameraInput activeCameraInput;
+	private boolean awaitingCameraPermission;
+
+	public CameraInput newCameraInput(boolean front) {
+		CameraInput session = new CameraInput(front);
+		runOnUiThread(() -> {
+			if (isFinishing() || isDestroyed()) { session.close(); return; }
+			if (activeCameraInput != null) activeCameraInput.close();
+			activeCameraInput = session;
+			if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) session.start();
+			else if (!awaitingCameraPermission) {
+				awaitingCameraPermission = true;
+				requestPermissions(new String[] {Manifest.permission.CAMERA}, REQUEST_CAPTURE_CAMERA);
+			}
+		});
+		return session;
+	}
+
 	private static native boolean nativeRemixVoiceUploadCancelled(long requestId);
 
 	@Keep
@@ -640,6 +659,7 @@ public class MainActivity extends DoraSDLActivity {
 
 	@Override
 	protected void onPause() {
+		if (!awaitingCameraPermission && activeCameraInput != null) activeCameraInput.close();
 		if (vibrator != null) {
 			vibrator.cancel();
 		}
@@ -654,6 +674,7 @@ public class MainActivity extends DoraSDLActivity {
 
 	@Override
 	protected void onDestroy() {
+		if (activeCameraInput != null) activeCameraInput.close();
 		finishIdeMicrophoneRequest(false);
 		if (vibrator != null) {
 			vibrator.cancel();
@@ -1162,6 +1183,14 @@ public class MainActivity extends DoraSDLActivity {
 
 	@Override
 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+		if (requestCode == REQUEST_CAPTURE_CAMERA) {
+			awaitingCameraPermission = false;
+			if (activeCameraInput != null) {
+				if (grantResults.length == 1 && grantResults[0] == PackageManager.PERMISSION_GRANTED) activeCameraInput.start();
+				else activeCameraInput.finish("permission denied");
+			}
+			return;
+		}
 		if (requestCode == REQUEST_IDE_MICROPHONE) {
 			requestingIdeMicrophone = false;
 			finishIdeMicrophoneRequest(grantResults.length == 1 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
