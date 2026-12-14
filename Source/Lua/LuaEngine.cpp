@@ -23,6 +23,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include "Lua/LuaHandler.h"
 #include "Lua/LuaManual.h"
 #if !BX_PLATFORM_EMSCRIPTEN
+#include "Cache/TextureCache.h"
+#include "Lua/QrImage.h"
 #include "Lua/LuaRemixVoice.h"
 namespace Dora { int luaopen_dora_motion(lua_State* L); }
 #endif
@@ -404,6 +406,78 @@ static int dora_new_game_id(lua_State* L) {
 #endif
 
 #if !BX_PLATFORM_EMSCRIPTEN
+static int decodePng(lua_State* L) {
+	size_t size;
+	const auto bytes = luaL_checklstring(L, 1, &size);
+	luaL_argcheck(L, size <= (8u << 20), 1, "PNG exceeds 8 MiB");
+	luaL_checktype(L, 2, LUA_TFUNCTION);
+	Ref<LuaHandler> handler(LuaHandler::create(tolua_ref_function(L, 2)));
+	SharedTextureCache.decodeAsync(std::string(bytes, size), [handler](Texture2D* texture) {
+		auto state = SharedLuaEngine.getState();
+		if (texture) tolua_pushobject(state, texture);
+		else lua_pushnil(state);
+		SharedLuaEngine.executeFunction(handler->get(), 1);
+	});
+	return 0;
+}
+
+static int decodeJpeg(lua_State* L) {
+	size_t size;
+	const char* bytes = luaL_checklstring(L, 1, &size);
+	luaL_argcheck(L, size <= (2u << 20), 1, "JPEG exceeds 2 MiB");
+	int rotation = luaL_checkinteger(L, 2);
+	luaL_argcheck(L, rotation >= 0 && rotation <= 270 && rotation % 90 == 0, 2, "expected a quarter turn in degrees");
+	luaL_checktype(L, 3, LUA_TFUNCTION);
+	Ref<LuaHandler> handler(LuaHandler::create(tolua_ref_function(L, 3)));
+	SharedAsyncThread.run([data = std::string(bytes, size), rotation] {
+		return Values::alloc(decodeCameraJpeg(data, rotation));
+	}, [handler](Own<Values> result) {
+		CameraPixels pixels;
+		result->get(pixels);
+		Texture2D* texture = nullptr;
+		if (!pixels.rgba.empty()) {
+			constexpr auto format = bgfx::TextureFormat::RGBA8;
+			constexpr uint64_t flags = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+			auto w = static_cast<uint16_t>(pixels.width), h = static_cast<uint16_t>(pixels.height);
+			bgfx::TextureInfo info;
+			bgfx::calcTextureSize(info, w, h, 1, false, false, 1, format);
+			auto handle = bgfx::createTexture2D(w, h, false, 1, format, flags,
+				bgfx::copy(pixels.rgba.data(), static_cast<uint32_t>(pixels.rgba.size())));
+			if (bgfx::isValid(handle)) texture = Texture2D::create(handle, info, flags);
+		}
+		auto state = SharedLuaEngine.getState();
+		if (texture) tolua_pushobject(state, texture);
+		else lua_pushnil(state);
+		SharedLuaEngine.executeFunction(handler->get(), 1);
+	});
+	return 0;
+}
+
+static int readQrJpeg(lua_State* L) {
+	size_t size;
+	const char* bytes = luaL_checklstring(L, 1, &size);
+	luaL_argcheck(L, size <= (2u << 20), 1, "JPEG exceeds 2 MiB");
+	luaL_checktype(L, 2, LUA_TFUNCTION);
+	Ref<LuaHandler> handler(LuaHandler::create(tolua_ref_function(L, 2)));
+	SharedAsyncThread.run([data = std::string(bytes, size)] {
+		return Values::alloc(decodeQrJpeg(data));
+	}, [handler](Own<Values> result) {
+		std::string payload;
+		result->get(payload);
+		auto state = SharedLuaEngine.getState();
+		if (payload.empty()) lua_pushnil(state);
+		else lua_pushlstring(state, payload.data(), payload.size());
+		SharedLuaEngine.executeFunction(handler->get(), 1);
+	});
+	return 0;
+}
+
+static int luaopen_dora_image(lua_State* L) {
+	const luaL_Reg functions[] = {{"decodePng", decodePng}, {"decodeJpeg", decodeJpeg}, {"readQrJpeg", readQrJpeg}, {nullptr, nullptr}};
+	luaL_newlib(L, functions);
+	return 1;
+}
+
 static int hmacSha256(lua_State* L) {
 	size_t keySize, dataSize;
 	const char* key = luaL_checklstring(L, 1, &keySize);

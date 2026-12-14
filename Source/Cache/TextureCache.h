@@ -61,6 +61,7 @@ public:
 	Texture2D* get(String filename);
 	/** @brief support format .jpg .png .dds .pvr .ktx */
 	Texture2D* load(String filename);
+	void decodeAsync(std::string bytes, const std::function<void(Texture2D*)>& handler);
 	void loadAsync(String filename, const std::function<void(Texture2D*)>& handler);
 	void loadAsyncWithDiagnostic(String filename, const std::function<void(Texture2D*, LoadError)>& handler);
 	bool unload(Texture2D* texture);

@@ -211,6 +211,29 @@ Texture2D* TextureCache::load(String filename) {
 	return update(filename, data.first.get(), data.second);
 }
 
+// Decode a network PNG off the logic thread. Enforce dimensions before decoding.
+void TextureCache::decodeAsync(std::string bytes, const std::function<void(Texture2D*)>& handler) {
+	SharedAsyncThread.run([this, bytes = std::move(bytes)] {
+		bimg::ImageContainer* image = nullptr;
+		if (bytes.size() >= 33 && bytes.size() <= (8u << 20)
+			&& std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16) == 0) {
+			auto dimension = [&](size_t offset) {
+				uint32_t n = 0;
+				for (size_t i = offset; i < offset + 4; ++i) n = (n << 8) | static_cast<uint8_t>(bytes[i]);
+				return n;
+			};
+			auto width = dimension(16), height = dimension(20);
+			if (width && height && width <= 4096 && height <= 4096 && width * height <= 4194304)
+				image = bimg::imageParse(&_allocator, bytes.data(), static_cast<uint32_t>(bytes.size()));
+		}
+		return Values::alloc(image);
+	}, [this, handler](Own<Values> result) {
+		bimg::ImageContainer* image;
+		result->get(image);
+		handler(createTexture(&_allocator, image, "memory.png"_slice));
+	});
+}
+
 void TextureCache::loadAsync(String filename, const std::function<void(Texture2D*)>& handler) {
 	loadAsyncWithDiagnostic(filename, [handler](Texture2D* texture, LoadError) {
 		handler(texture);
