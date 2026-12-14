@@ -56,6 +56,7 @@ function main()
     "Source/Lua/TealCompiler.cpp",
     "Source/Lua/LuaEngine.cpp",
     "Source/Lua/LuaRemixVoice.cpp",
+    "Source/Lua/LuaMotion.cpp",
     "Source/Love/LoveRuntime.cpp",
     "Source/Love/LoveVideoSources.cpp",
     "Source/Love/LoveNode.cpp",

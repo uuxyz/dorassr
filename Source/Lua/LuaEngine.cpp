@@ -24,6 +24,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include "Lua/LuaManual.h"
 #if !BX_PLATFORM_EMSCRIPTEN
 #include "Lua/LuaRemixVoice.h"
+namespace Dora { int luaopen_dora_motion(lua_State* L); }
 #endif
 #include "Node/Node.h"
 #include "Support/Value.h"
