@@ -402,6 +402,25 @@ static int dora_new_game_id(lua_State* L) {
 
 #endif
 
+#if !BX_PLATFORM_EMSCRIPTEN
+static int hmacSha256(lua_State* L) {
+	size_t keySize, dataSize;
+	const char* key = luaL_checklstring(L, 1, &keySize);
+	const char* data = luaL_checklstring(L, 2, &dataSize);
+	char digest[65];
+	if (!DoraXrtHmacSha256Hex(key, keySize, data, dataSize, digest))
+		return luaL_error(L, "HMAC-SHA256 failed");
+	lua_pushlstring(L, digest, 64);
+	return 1;
+}
+
+static int luaopen_dora_crypto(lua_State* L) {
+	const luaL_Reg functions[] = {{"hmacSha256", hmacSha256}, {nullptr, nullptr}};
+	luaL_newlib(L, functions);
+	return 1;
+}
+#endif
+
 static int dora_open_bit32(lua_State* L) {
 	if (luaL_loadbufferx(L, bit32Source.data(), bit32Source.size(), "@dora-builtin/bit32.lua", "t") != LUA_OK) {
 		return lua_error(L);
