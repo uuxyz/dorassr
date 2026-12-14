@@ -26,6 +26,10 @@ SOFTWARE. */
 #include <charconv>
 #include <climits>
 
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
 #include "Basic/Application.h"
 #include "Basic/Content.h"
 #include "Basic/Director.h"
@@ -4956,12 +4960,64 @@ bool LoveNode::loadBoot()
 	return true;
 }
 
+namespace {
+// Identifies the package file across launches. The staged tree is only reused
+// when this matches, so replacing the .love (or copying it again, which changes
+// the inode) extracts once more.
+std::string lovePackageFingerprint(const std::string &packageFile)
+{
+#if defined(DORA_EMSCRIPTEN) || defined(_WIN32)
+	DORA_UNUSED_PARAM(packageFile);
+	return {};
+#else
+	struct stat info {};
+	const auto fullPath = SharedContent.getFullPath(packageFile);
+	if (fullPath.empty() || ::stat(fullPath.c_str(), &info) != 0)
+		return {};
+#if defined(__APPLE__)
+	const auto nanoseconds = static_cast<std::uint64_t>(info.st_mtimespec.tv_sec) * 1000000000ull
+		+ static_cast<std::uint64_t>(info.st_mtimespec.tv_nsec);
+#else
+	const auto nanoseconds = static_cast<std::uint64_t>(info.st_mtim.tv_sec) * 1000000000ull
+		+ static_cast<std::uint64_t>(info.st_mtim.tv_nsec);
+#endif
+	return fmt::format("{}:{}:{}:{}", fullPath, static_cast<std::uint64_t>(info.st_size),
+		nanoseconds, static_cast<std::uint64_t>(info.st_ino));
+#endif
+}
+} // namespace
+
 bool LoveNode::extractLovePackage(std::string &mainFile, std::string &error)
 {
 	constexpr std::size_t MaximumPackageFiles = 4096;
 	constexpr std::size_t MaximumPackageFileSize = 256u * 1024u * 1024u;
 	constexpr std::size_t MaximumPackageExpandedSize = 512u * 1024u * 1024u;
 	const std::string packageFile = mainFile;
+	const std::string writable = SharedContent.getWritablePath();
+	// The last path component is the LÖVE filesystem identity: the runtime
+	// derives the save folder (Love/<identity>) from the source root's name.
+	// Keep it at "1-1" so the existing Love/1-1 saves continue to load.
+	const std::string cacheRoot = Path::concat(
+		{writable, "LovePackages"_slice, "package-cache"_slice, "1-1"_slice});
+	const std::string cacheStamp = Path::concat(
+		{writable, "LovePackages"_slice, "package-cache.stamp"_slice});
+	const std::string fingerprint = lovePackageFingerprint(packageFile);
+	if (!fingerprint.empty())
+	{
+		const auto stamp = SharedContent.exist(cacheStamp)
+			? SharedContent.loadStr(cacheStamp) : std::string{};
+		if (stamp == fingerprint
+			&& SharedContent.exist(Path::concat({cacheRoot, "main.lua"_slice})))
+		{
+			_packageRoot = cacheRoot;
+			_packageRootIsCache = true;
+			_packageRootReady = true;
+			mainFile = Path::concat({_packageRoot, "main.lua"_slice});
+			Info("LoveNode [{}] reusing staged package: {}", _bootFile, _packageRoot);
+			error.clear();
+			return true;
+		}
+	}
 	auto archiveData = SharedContent.load(packageFile);
 	if (!archiveData.first || archiveData.second == 0)
 	{
@@ -5019,9 +5075,21 @@ bool LoveNode::extractLovePackage(std::string &mainFile, std::string &error)
 		resolvedFiles.push_back(std::move(*resolved));
 	}
 
-	const auto sequence = LovePackageSequence.fetch_add(1, std::memory_order_relaxed);
-	const std::string rootName = std::to_string(sequence) + "-" + std::to_string(_runtimeGeneration);
-	_packageRoot = Path::concat({SharedContent.getWritablePath(), "LovePackages"_slice, rootName});
+	const bool useCache = !fingerprint.empty();
+	if (useCache)
+	{
+		_packageRoot = cacheRoot;
+	}
+	else
+	{
+		const auto sequence = LovePackageSequence.fetch_add(1, std::memory_order_relaxed);
+		const std::string rootName = std::to_string(sequence) + "-" + std::to_string(_runtimeGeneration);
+		_packageRoot = Path::concat({writable, "LovePackages"_slice, rootName});
+	}
+	_packageRootIsCache = useCache;
+	_packageRootReady = false;
+	if (SharedContent.exist(_packageRoot))
+		SharedContent.remove(_packageRoot); // stale or half-written stage
 	if (!SharedContent.exist(_packageRoot) && !SharedContent.createFolder(_packageRoot))
 	{
 		error = "Dora Content failed to create Love package staging root '" + _packageRoot + "'";
@@ -5053,6 +5121,13 @@ bool LoveNode::extractLovePackage(std::string &mainFile, std::string &error)
 			Warn("LoveNode [{}] staged a non-UTF-8 ZIP filename as {}",
 				_bootFile, file.stagedPath);
 	}
+	if (useCache)
+	{
+		SharedContent.save(cacheStamp,
+			reinterpret_cast<const std::uint8_t *>(fingerprint.data()),
+			static_cast<std::int64_t>(fingerprint.size()));
+	}
+	_packageRootReady = true;
 	Info("LoveNode [{}] staged package: {} files, {} bytes -> {}",
 		_bootFile, resolvedFiles.size(), expandedSize, _packageRoot);
 	mainFile = Path::concat({_packageRoot, "main.lua"_slice});
@@ -5063,8 +5138,14 @@ bool LoveNode::extractLovePackage(std::string &mainFile, std::string &error)
 void LoveNode::clearLovePackage()
 {
 	if (_packageRoot.empty()) return;
-	if (SharedContent.exist(_packageRoot)) SharedContent.remove(_packageRoot);
+	// A complete cache is reused by the next launch, so only delete generated
+	// stages and partial caches.
+	if ((!_packageRootIsCache || !_packageRootReady)
+		&& SharedContent.exist(_packageRoot))
+		SharedContent.remove(_packageRoot);
 	_packageRoot.clear();
+	_packageRootIsCache = false;
+	_packageRootReady = false;
 }
 
 bool LoveNode::setupSurface(int width, int height)
