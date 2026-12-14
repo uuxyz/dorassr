@@ -1074,7 +1074,10 @@ function ____exports.startMobileFeed(options) -- 134
 		) -- 798
 		local pages = visibleFeedPages(index, #data, tab) -- 799
 		local headerRenderOrder = 1000 -- 800
-		local ____array_49 = __TS__SparseArrayNew( -- 800
+		local ____array_49 = __TS__SparseArrayNew(
+			table.unpack(options.onOpenDeviceLink and ({{tag = "mobile-connect", icon = "code", text = zh and "连接设备" or "Connect Device", run = options.onOpenDeviceLink}}) or ({})) -- 803
+		)
+		__TS__SparseArrayPush(____array_49,
 			{tag = "mobile-agent-config", icon = "settings", text = zh and "Agent 配置" or "Agent settings", run = openAgentConfig}, -- 802
 			table.unpack(options.onOpenWebIDE and ({{tag = "mobile-web-ide", icon = "code", text = "Web IDE", run = options.onOpenWebIDE}}) or ({})) -- 803
 		) -- 803
