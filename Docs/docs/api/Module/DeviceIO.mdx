@@ -1,0 +1,17 @@
+# Native device I/O
+
+Lua and TypeScript projects can load the modules below in native Dora. The DeviceLink engine tool uses the same APIs. Web builds do not register the native modules. In portable projects check availability with Lua's `pcall(require, name)`.
+
+| Module | Contract |
+| --- | --- |
+| `TcpStream` | `connect(ip, port, timeoutSeconds?)` returns a stream or nil and a reason. Use an IP literal. Call `stream:poll()` every frame, consume returned binary data even on the final poll, and inspect `state` and `error`. `write(bytes)` enqueues data and can return nil when full. Up to 32 KiB per direction per poll, 1 MiB and 1024 chunks of pending writes. Close the stream on scene cleanup. |
+| `dora.crypto` | `hmacSha256(key, bytes)` accepts binary strings and returns 64 lowercase hexadecimal characters. |
+| `dora.audio_input` | `devices()` lists capture names. `open(rate?, channels?, name?)` opens asynchronously, defaulting to 48000 Hz, mono and the system default device. Supported requests are 8000–192000 Hz and one or two channels. The backend must supply the requested format. Poll `read(handle)` each frame for a state and optional binary signed little-endian PCM16, interleaved by channel. Opening, recording, error and closed are distinct states. On error the second result contains diagnostic text. Over two seconds of unread data reports an overrun. Call `close(handle)` before reopening. |
+| `dora.image` | `decodePng(bytes, callback)` decodes on a worker and delivers a Texture2D or nil on the logic thread. Limit each PNG to 8 MiB, 4096 pixels per side and 4194304 pixels total. Keep at most one decode pending for live preview. |
+| `dora.image` | `decodeJpeg(bytes, rotation, callback)` Decodes and rotates a JPEG clockwise by 0, 90, 180 or 270 degrees on a worker. The callback receives a texture or nil. Limits are 2 MiB, 2048 pixels per side and 2097152 pixels total. |
+| `dora.motion` | `open("accelerometer" or "gyroscope")` returns a sensor handle or nil and a reason. `read(handle)` returns x, y, z and SDL's sensor timestamp in microseconds (possibly zero). Units are m/s² or rad/s. `close(handle)` releases it. |
+| `dora.camera_input` | `open(selector?)` opens a session or returns nil and a reason. `read(handle)` returns JPEG bytes, width, height, sensor rotation in degrees and capture timestamp in microseconds, or nil and a status. Continue polling for opening/running; close for an error. Timestamp origins depend on the device. Android supports back/front; Apple supports default/back/front. Linux accepts /dev/videoN and needs streaming MJPEG. Windows uses the first Media Foundation camera with a native MJPEG mode. `close(handle)` releases it. |
+
+A local microphone waveform can be drawn from each returned PCM chunk before attempting a network write. A successful write indicates local queuing. A receiver-side acknowledgement or recording verifies delivery.
+
+Use `dora.image.readQrJpeg(bytes, callback)` to decode a camera JPEG on a worker. Its callback receives the QR payload or nil. The input limit is 2 MiB and 2097152 pixels.

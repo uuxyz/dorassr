@@ -9838,3 +9838,47 @@ export function rgba(this: void, r: number, g: number, b: number, a: number): Co
  * @param args The values to inspect.
  */
 declare function p(this: void, ...args: any[]): void;
+
+declare module "dora.crypto" {
+	export function hmacSha256(this: void, key: string, bytes: string): string;
+}
+
+declare module "dora.audio_input" {
+	interface Capture { readonly __capture: unique symbol }
+	export function devices(this: void): string[];
+	export function open(this: void, sampleRate?: number, channels?: 1 | 2, name?: string): Capture;
+	export function read(this: void, capture: Capture): LuaMultiReturn<["opening" | "recording" | "error" | "closed", string?]>;
+	export function close(this: void, capture: Capture): void;
+}
+
+declare module "dora.motion" {
+	interface Sensor { readonly __sensor: unique symbol }
+	export function open(this: void, kind: "accelerometer" | "gyroscope"): LuaMultiReturn<[Sensor | undefined, string?]>;
+	export function read(this: void, sensor: Sensor): LuaMultiReturn<[number, number, number, number]>;
+	export function close(this: void, sensor: Sensor): void;
+}
+
+declare module "TcpStream" {
+	interface Stream {
+		readonly state: "connecting" | "open" | "error" | "closed";
+		readonly error?: string;
+		readonly queued: number;
+		poll(): string | undefined;
+		write(bytes: string): LuaMultiReturn<[true | undefined, string?]>;
+		close(): void;
+	}
+	export function connect(this: void, ip: string, port: number, timeout?: number): LuaMultiReturn<[Stream | undefined, string?]>;
+}
+
+declare module "dora.image" {
+	export function decodeJpeg(this: void, bytes: string, rotation: 0 | 90 | 180 | 270, done: (this: void, texture: import("Dora").Texture2D.Type | undefined) => void): void;
+	export function readQrJpeg(this: void, bytes: string, done: (this: void, payload: string | undefined) => void): void;
+	export function decodePng(this: void, png: string, done: (this: void, texture: import("Dora").Texture2D.Type | undefined) => void): void;
+}
+
+declare module "dora.camera_input" {
+	interface Camera { readonly __camera: unique symbol }
+	export function open(this: void, selector?: string): LuaMultiReturn<[Camera | undefined, string?]>;
+	export function read(this: void, camera: Camera): LuaMultiReturn<[string, number, number, number, number]> | LuaMultiReturn<[undefined, string]>;
+	export function close(this: void, camera: Camera): void;
+}

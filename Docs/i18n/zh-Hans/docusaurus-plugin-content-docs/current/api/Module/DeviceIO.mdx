@@ -1,0 +1,17 @@
+# 原生设备 I/O
+
+Dora 原生程序可在 Lua 和 TypeScript 中使用这些模块。「引擎工具」里的 DeviceLink 使用相同接口。Web 构建未注册这些原生模块，可用 Lua 的 `pcall(require, name)` 检查。
+
+| 模块 | 使用方式 |
+| --- | --- |
+| `TcpStream` | `connect(ip, port, timeoutSeconds?)` 接受 IP 字面量，返回流或 nil 和原因。每帧调用 `stream:poll()`，消费返回的二进制数据，包括断开时最后一批数据。读取 state 和 error 查看连接状态。通过 `write(bytes)` 排队发送，每次轮询每个方向最多处理 32 KiB。待发送上限为 1 MiB 和 1024 块。退出场景时 close。 |
+| `dora.crypto` | `hmacSha256(key, bytes)` 接受二进制字符串，返回 64 位小写十六进制摘要。 |
+| `dora.audio_input` | `devices()` 枚举输入设备。`open(rate?, channels?, name?)` 异步打开，默认 48 kHz、单声道、系统默认设备。支持请求 8000～192000 Hz、一或两个声道。设备无法提供指定格式时报告错误。每帧调用 `read(handle)`，首个返回值区分 opening、recording、error 和 closed；第二个值在录音时为小端有符号 PCM16，在错误时为说明。立体声交错排列。超过两秒未消费会报告溢出。使用 `close(handle)` 释放。 |
+| `dora.image` | `decodePng(bytes, callback)` 在工作线程解码，在逻辑线程交付 Texture2D 或 nil。单帧上限 8 MiB，每边不超过 4096 像素，总计不超过 4194304 像素。实时预览一次只提交一帧解码。 |
+| `dora.image` | `decodeJpeg(bytes, rotation, callback)` 在工作线程按顺时针 0、90、180 或 270 度旋转 JPEG，回调接收纹理或 nil。上限 2 MiB、单边 2048 像素、共 2097152 像素。 |
+| `dora.motion` | `open("accelerometer" 或 "gyroscope")` 返回传感器或 nil 和原因。`read(handle)` 返回 x、y、z 和 SDL 的微秒时间戳；设备未提供时间戳时可能为零。单位分别为 m/s²、rad/s。使用 `close(handle)` 释放。 |
+| `dora.camera_input` | `open(selector?)` 返回会话或 nil 和原因。`read(handle)` 返回 JPEG、宽、高、传感器旋转角和微秒时间戳；未取得帧时返回 nil 和状态。opening/running 可继续轮询，错误时关闭。各设备的时间戳起点可能不同。Android 可选 back/front，Apple 可选 default/back/front，Linux 支持 /dev/videoN 的 MJPEG 流，Windows 选择第一台摄像头并要求支持 MJPEG。使用 `close(handle)` 释放。 |
+
+波形直接读取本地 PCM。发送入队与对端收到是两个不同状态，对端录音或回执可以验证实际送达。
+
+用 `dora.image.readQrJpeg(bytes, callback)` 在线程中读取摄像头 JPEG 的二维码。回调收到二维码内容或 nil。输入上限为 2 MiB、2097152 像素。
