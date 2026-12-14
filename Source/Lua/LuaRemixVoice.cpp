@@ -15,19 +15,21 @@ extern "C" {
 
 NS_DORA_BEGIN
 
-#if BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_ANDROID
 namespace {
 constexpr char CaptureType[] = "Dora.RemixVoice";
 constexpr int sampleRate = 16000;
-constexpr size_t maxCaptureBuffer = sampleRate * 2 * 2;
+constexpr size_t bufferSeconds = 2;
 constexpr size_t maxWavSize = 44 + sampleRate * 2 * 61;
 enum class VoiceStatus { Opening, Ready, Recording, Transcribing, Complete, Error, Closed };
 
 struct VoiceSession {
 	std::mutex mutex;
 	std::atomic_bool cancelled = false;
+	bool remix = false;
 	VoiceStatus status = VoiceStatus::Opening;
 	SDL_AudioStream* stream = nullptr;
+	size_t capacity = 0;
+	std::string error;
 	std::string data;
 };
 
@@ -105,7 +107,8 @@ void receiveAudio(void* userdata, SDL_AudioStream* stream, int additional, int t
 	std::lock_guard lock(session.mutex);
 	if (session.status != VoiceStatus::Recording) return;
 	const auto length = static_cast<size_t>(additional);
-	if (length > maxCaptureBuffer - session.data.size()) {
+	if (length > session.capacity - session.data.size()) {
+		session.error = "capture buffer overrun";
 		session.status = VoiceStatus::Error;
 		return;
 	}
@@ -119,12 +122,14 @@ void receiveAudio(void* userdata, SDL_AudioStream* stream, int additional, int t
 	session.data.resize(offset + static_cast<size_t>(got));
 }
 
-int startVoice(lua_State* L) {
+int openCapture(lua_State* L, int rate, int channels, std::string name, bool remix = false) {
 	auto session = std::make_shared<VoiceSession>();
-	session->data.reserve(maxCaptureBuffer);
+	session->remix = remix;
+	session->capacity = rate * channels * 2 * bufferSeconds;
+	session->data.reserve(session->capacity);
 	new (lua_newuserdatauv(L, sizeof(SessionPtr), 0)) SessionPtr(session);
 	luaL_setmetatable(L, CaptureType);
-	SharedAsyncThread.run([session]() {
+	SharedAsyncThread.run([session, rate, channels, name = std::move(name)]() {
 		if (session->cancelled) return;
 		{
 			// SDL opens capture devices paused. On Android this can wait for a permission reply.
@@ -134,24 +139,40 @@ int startVoice(lua_State* L) {
 			if (SDL_WasInit(SDL_INIT_AUDIO) || SDL_InitSubSystem(SDL_INIT_AUDIO)) {
 				SDL_AudioSpec desired{};
 				desired.format = SDL_AUDIO_S16LE;
-				desired.channels = 1;
-				desired.freq = sampleRate;
-				SDL_AudioStream* stream = SDL_OpenAudioDeviceStream(
-					SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &desired, nullptr, nullptr);
-				if (stream && SDL_SetAudioStreamPutCallback(stream, receiveAudio, session.get())) {
+				desired.channels = channels;
+				desired.freq = rate;
+				SDL_AudioDeviceID selected = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
+				if (!name.empty()) {
+					int count = 0;
+					auto ids = SDL_GetAudioRecordingDevices(&count);
+					selected = 0;
+					for (int i = 0; i < count; ++i) {
+						const char* label = SDL_GetAudioDeviceName(ids[i]);
+						if (label && name == label) {
+							selected = ids[i];
+							break;
+						}
+					}
+					SDL_free(ids);
+				}
+				if (!selected) SDL_SetError("Recording device not found: %s", name.c_str());
+				SDL_AudioStream* stream = selected ? SDL_OpenAudioDeviceStream(
+					selected, &desired, receiveAudio, session.get()) : nullptr;
+				if (stream) {
 					std::lock_guard lock(session->mutex);
 					if (!session->cancelled) {
 						session->stream = stream;
 						session->status = VoiceStatus::Ready;
 						return;
 					}
-					SDL_DestroyAudioStream(stream);
 				}
+				if (stream) SDL_DestroyAudioStream(stream);
 			}
 		}
 		{
 			std::lock_guard lock(session->mutex);
 			if (!session->cancelled) {
+				session->error = SDL_GetError();
 				session->status = VoiceStatus::Error;
 				return;
 			}
@@ -168,7 +189,10 @@ int pollVoice(lua_State* L) {
 		std::lock_guard lock(session.mutex);
 		if (session.status == VoiceStatus::Ready) {
 			session.status = VoiceStatus::Recording;
-			if (session.stream) SDL_ResumeAudioStreamDevice(session.stream);
+			if (!SDL_ResumeAudioStreamDevice(session.stream)) {
+				session.error = SDL_GetError();
+				session.status = VoiceStatus::Error;
+			}
 		}
 		status = session.status;
 		if (status == VoiceStatus::Recording) {
@@ -176,6 +200,8 @@ int pollVoice(lua_State* L) {
 			session.data.clear();
 		} else if (status == VoiceStatus::Complete) {
 			data.swap(session.data);
+		} else if (status == VoiceStatus::Error) {
+			data = session.error;
 		}
 	}
 	const char* name = "error";
@@ -185,14 +211,40 @@ int pollVoice(lua_State* L) {
 		case VoiceStatus::Recording: name = "recording"; break;
 		case VoiceStatus::Transcribing: name = "transcribing"; break;
 		case VoiceStatus::Complete: name = "complete"; break;
-		case VoiceStatus::Error:
-		case VoiceStatus::Closed: break;
+		case VoiceStatus::Error: break;
+		case VoiceStatus::Closed: name = "closed"; break;
 	}
 	lua_pushstring(L, name);
 	if (data.empty()) return 1;
 	lua_pushlstring(L, data.data(), data.size());
 	return 2;
 }
+
+int startCapture(lua_State* L) {
+	const auto rate = luaL_optinteger(L, 1, 48000);
+	const auto channels = luaL_optinteger(L, 2, 1);
+	luaL_argcheck(L, rate >= 8000 && rate <= 192000, 1, "expected 8000..192000 Hz");
+	luaL_argcheck(L, channels == 1 || channels == 2, 2, "expected one or two channels");
+	return openCapture(L, static_cast<int>(rate), static_cast<int>(channels), luaL_optstring(L, 3, ""));
+}
+
+int listInputs(lua_State* L) {
+	if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO))
+		return luaL_error(L, "%s", SDL_GetError());
+	int count = 0;
+	auto ids = SDL_GetAudioRecordingDevices(&count);
+	if (!ids) return luaL_error(L, "%s", SDL_GetError());
+	lua_createtable(L, count, 0);
+	for (int i = 0; i < count; ++i) {
+		lua_pushstring(L, SDL_GetAudioDeviceName(ids[i]));
+		lua_rawseti(L, -2, i + 1);
+	}
+	SDL_free(ids);
+	return 1;
+}
+
+#if BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_ANDROID
+int startVoice(lua_State* L) { return openCapture(L, sampleRate, 1, {}, true); }
 
 int transcribeVoice(lua_State* L) {
 	auto session = getSession(L);
@@ -230,11 +282,12 @@ int transcribeVoice(lua_State* L) {
 	return 0;
 }
 
+#endif
 int cancelVoice(lua_State* L) {
 	auto& session = *getSession(L);
 	if (session.cancelled.exchange(true)) return 0;
 #if BX_PLATFORM_ANDROID
-	cancelAndroidRemixVoice(session);
+	if (session.remix) cancelAndroidRemixVoice(session);
 #endif
 	closeCapture(session, VoiceStatus::Closed);
 	return 0;
@@ -253,14 +306,26 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_ippclub_dorassr_MainActivity_nati
 	return reinterpret_cast<const std::atomic_bool*>(static_cast<intptr_t>(requestId))->load() ? JNI_TRUE : JNI_FALSE;
 }
 #endif
-#endif
 
-int luaopen_dora_remix_voice(lua_State* L) {
-#if BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_ANDROID
+static void registerCapture(lua_State* L) {
 	luaL_newmetatable(L, CaptureType);
 	lua_pushcfunction(L, freeVoice);
 	lua_setfield(L, -2, "__gc");
 	lua_pop(L, 1);
+}
+
+int luaopen_dora_audio_input(lua_State* L) {
+	registerCapture(L);
+	const luaL_Reg functions[] = {
+		{"devices", listInputs}, {"open", startCapture}, {"read", pollVoice}, {"close", cancelVoice}, {nullptr, nullptr}
+	};
+	luaL_newlib(L, functions);
+	return 1;
+}
+
+int luaopen_dora_remix_voice(lua_State* L) {
+#if BX_PLATFORM_OSX || BX_PLATFORM_IOS || BX_PLATFORM_ANDROID
+	registerCapture(L);
 	const luaL_Reg functions[] = {
 		{"start", startVoice}, {"poll", pollVoice}, {"transcribe", transcribeVoice}, {"cancel", cancelVoice}, {nullptr, nullptr}
 	};
