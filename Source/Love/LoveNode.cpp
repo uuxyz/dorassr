@@ -4339,21 +4339,74 @@ bool buildLoveShaderVaryingDefinition(const LoveShaderVaryingMap &varyings,
 	return true;
 }
 
+// Shader compilation dominates startup on low-power CPUs. The
+// output is plain GLSL ES text and is deterministic for a given translated
+// source + varying definition + renderer, so persist it and skip the compiler
+// on later launches.
+std::string loveShaderCachePath(ShaderStage stage, String varyingDefinition, String stableSource)
+{
+	if (SharedContent.getWritablePath().empty()) return {};
+	std::uint64_t hash = 1469598103934665603ull;
+	auto mix = [&hash](const void *data, std::size_t size) {
+		const auto *bytes = static_cast<const std::uint8_t *>(data);
+		for (std::size_t i = 0; i < size; ++i)
+		{
+			hash ^= bytes[i];
+			hash *= 1099511628211ull;
+		}
+	};
+	// Bump this when the LÖVE shader translation or the shaderc options change:
+	// cached bytecode must never outlive the code that produced it.
+	static constexpr char Version[] = "dora-love-shader-cache-v2";
+	mix(Version, sizeof(Version) - 1);
+	const int renderer = static_cast<int>(bgfx::getRendererType());
+	mix(&renderer, sizeof(renderer));
+	const bool vertex = stage == ShaderStage::Vertex;
+	mix(&vertex, sizeof(vertex));
+	// Key on the LÖVE shader source, not the translated output: the translation
+	// walks hash containers, so its text (and therefore a hash of it) is not
+	// guaranteed to be byte-identical between processes. Any translation change
+	// must bump Version above.
+	const std::string stable = stableSource.toString();
+	mix(stable.data(), stable.size());
+	const std::string varying = varyingDefinition.toString();
+	mix(varying.data(), varying.size());
+	return Path::concat({SharedContent.getWritablePath(), "LoveShaderCache"_slice,
+		fmt::format("{:016x}-{}.bin", hash, vertex ? "vs" : "fs")});
+}
+
 std::string compileLoveShaderBytecode(const LoveShaderTranslation &translation, ShaderStage stage,
 	std::string_view stageName, String varyingPath, String varyingDefinition,
-	std::string &warnings, std::string &error)
+	String stableSource, std::string &warnings, std::string &error)
 {
 	const std::string virtualSource = Path::concat({Path::getPath(varyingPath),
 		stage == ShaderStage::Vertex ? "runtime-vs.sc"_slice : "runtime-fs.sc"_slice});
+	const char expectedStage = stage == ShaderStage::Vertex ? 'V' : 'F';
+	const std::string cachePath = loveShaderCachePath(stage, varyingDefinition, stableSource);
+	if (!cachePath.empty() && SharedContent.exist(cachePath))
+	{
+		auto cached = SharedContent.loadUnsafe(cachePath);
+		if (cached.size() >= 4 && cached[0] == expectedStage
+			&& cached[1] == 'S' && cached[2] == 'H')
+		{
+			Info("Love shader bytecode cache hit: {}", stageName);
+			error.clear();
+			warnings.clear();
+			return cached;
+		}
+	}
+	const auto compileStart = std::chrono::steady_clock::now();
 	std::string bytecode = SharedShaderCompiler.compile(translation.source, stage, false, error,
 		virtualSource, &warnings, varyingDefinition);
+	const auto compileMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now() - compileStart).count();
+	Info("Love shader compiled: {} in {} ms", stageName, compileMs);
 	if (!error.empty() || bytecode.empty())
 	{
 		annotateLoveShaderDiagnostic(stageName, translation, error);
 		error = "[love-shader/compiler/" + std::string(stageName) + "] " + error;
 		return {};
 	}
-	const char expectedStage = stage == ShaderStage::Vertex ? 'V' : 'F';
 	if (bytecode.size() < 4 || bytecode[0] != expectedStage
 		|| bytecode[1] != 'S' || bytecode[2] != 'H')
 	{
@@ -4385,6 +4438,14 @@ std::string compileLoveShaderBytecode(const LoveShaderTranslation &translation, 
 			error.append(bytecode, version, std::min<std::size_t>(240, bytecode.size() - version));
 			return {};
 		}
+	}
+	if (!cachePath.empty())
+	{
+		const std::string folder = Path::getPath(cachePath);
+		if (!SharedContent.exist(folder)) SharedContent.createFolder(folder);
+		SharedContent.save(cachePath,
+			reinterpret_cast<const std::uint8_t *>(bytecode.data()),
+			static_cast<std::int64_t>(bytecode.size()));
 	}
 	error.clear();
 	return bytecode;
@@ -9168,6 +9229,8 @@ Love::GraphicsBackend::ShaderHandle LoveNode::newShader(std::string_view vertexS
 	std::string varyingPath;
 	std::string varyingDefinition;
 	if (!buildLoveShaderVaryingDefinition(varyingMap, varyingPath, varyingDefinition, error)) return 0;
+	// Both stages feed into the translation, so the same seed covers both.
+	const std::string cacheSeed = pixelBody + "\n---\n" + vertexBody;
 	LoveShaderTranslation vertexTranslation;
 	LoveShaderTranslation instancedVertexTranslation;
 	LoveShaderTranslation pixelTranslation;
@@ -9208,15 +9271,16 @@ Love::GraphicsBackend::ShaderHandle LoveNode::newShader(std::string_view vertexS
 	std::string vertexBytecode;
 	std::string fragmentBytecode;
 	vertexBytecode = compileLoveShaderBytecode(vertexTranslation, ShaderStage::Vertex,
-		"vertex", varyingPath, varyingDefinition, vertexWarnings, error);
+		"vertex", varyingPath, varyingDefinition, cacheSeed, vertexWarnings, error);
 	if (vertexBytecode.empty()) return 0;
 	fragmentBytecode = compileLoveShaderBytecode(pixelTranslation, ShaderStage::Fragment,
-		"pixel", varyingPath, varyingDefinition, fragmentWarnings, error);
+		"pixel", varyingPath, varyingDefinition, cacheSeed, fragmentWarnings, error);
 	if (fragmentBytecode.empty()) return 0;
 #if defined(DORA_EMSCRIPTEN)
 	if (!validateLoveWebGLProgram(vertexBytecode, vertexTranslation,
 		fragmentBytecode, pixelTranslation, error)) return 0;
 #endif
+	const auto linkStart = std::chrono::steady_clock::now();
 	Ref<Shader> vertex(createLoveShader(vertexBytecode, "vertex", error));
 	if (!vertex) return 0;
 	Ref<Shader> fragment(createLoveShader(fragmentBytecode, "pixel", error));
@@ -9268,7 +9332,10 @@ Love::GraphicsBackend::ShaderHandle LoveNode::newShader(std::string_view vertexS
 	const auto loveTransformUniform = bgfx::createUniform("u_loveTransform", bgfx::UniformType::Mat4);
 	if (bgfx::isValid(loveTransformUniform)) preRegisteredUniforms.push_back(loveTransformUniform);
 	Ref<SpriteEffect> effect(SpriteEffect::create(vertex.get(), fragment.get()));
-	Info("Love shaderc bgfx program link: vertexHandle={} fragmentHandle={} effect={} passes={}",
+	const auto linkMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now() - linkStart).count();
+	Info("Love shaderc bgfx program link: {} ms, vertexHandle={} fragmentHandle={} effect={} passes={}",
+		linkMs,
 		vertex ? vertex->getHandle().idx : bgfx::kInvalidHandle,
 		fragment ? fragment->getHandle().idx : bgfx::kInvalidHandle,
 		effect ? 1 : 0, effect ? effect->getPasses().size() : 0);
@@ -9289,7 +9356,7 @@ Love::GraphicsBackend::ShaderHandle LoveNode::newShader(std::string_view vertexS
 		std::string instancedWarnings;
 		const std::string instancedBytecode = compileLoveShaderBytecode(instancedVertexTranslation,
 			ShaderStage::Vertex, "instanced vertex", varyingPath, varyingDefinition,
-			instancedWarnings, instancingError);
+			cacheSeed + "\n--instanced", instancedWarnings, instancingError);
 		bool instancedValid = !instancedBytecode.empty();
 #if defined(DORA_EMSCRIPTEN)
 		if (instancedValid) instancedValid = validateLoveWebGLProgram(instancedBytecode,
