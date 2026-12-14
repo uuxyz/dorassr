@@ -19,7 +19,7 @@ on:
       - 'xmake.lua'
       - 'Docs/scripts/**'
   pull_request:
-    branches: [ main ]
+    branches: [ main, review/self-base-20261214 ]
     paths:
       - '.github/workflows/studio.yml'
       - '.github/actions/setup-engine-lua/**'

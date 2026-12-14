@@ -20,7 +20,7 @@ on:
       - 'Projects/xmake/**'
       - 'xmake.lua'
   pull_request:
-    branches: [ main ]
+    branches: [ main, review/self-base-20261214 ]
     paths:
       - '.github/workflows/**'
       - '.github/actions/setup-engine-lua/**'
