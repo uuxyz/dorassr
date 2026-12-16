@@ -167,6 +167,14 @@ jobs:
             grep -Fxqi "$driver" <<< "$drivers"
           done
 
+      - name: Exercise native audio and DeviceLink with a loopback peer
+        env:
+          SDL_AUDIODRIVER: dummy
+        run: |
+          app="$GITHUB_WORKSPACE/${{ steps.package.outputs.path }}"
+          DORA_CLI_SCRIPT="$GITHUB_WORKSPACE/Tools/Tests/device-io/capture.lua" timeout 60 "$app" --appimage-extract-and-run cli
+          timeout 60 python3 Tools/Tests/device-io/peer.py "$app" --appimage-extract-and-run
+
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
         with:
