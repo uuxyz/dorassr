@@ -1429,6 +1429,9 @@ footerWindow = do
 				SameLine!
 				if Button zh and "注册浏览器链接" or "Register browser links"
 					emit "AppURLHandler", "register"
+			if isInEntry and App.platform != "Emscripten"
+				SameLine!
+				(require "Tools.DeviceLink.Panel").open! if Button zh and "连接设备" or "Connect Device"
 			if isInEntry and updateState.available
 				SameLine!
 				if ImGui.Button zh and "更新可用" or "Update"
@@ -1464,10 +1467,7 @@ footerWindow = do
 
 		if isInEntry
 			showURL = true
-			webIDEWidth = do
-				base = if updateState.available then 460 else 360
-				extra = 35
-				base + extra
+			webIDEWidth = (if updateState.available then 460 else 360) + 35 + (if App.platform != "Emscripten" then 130 else 0)
 			showURL = false if width < webIDEWidth
 			SetNextWindowBgAlpha 0.0
 			SetNextWindowPos Vec2(width, height - 50), $SetCond(Always), Vec2 1, 0
@@ -1944,10 +1944,10 @@ startMobileUI = ->
 			mobileLaunchErrors[entry.id] = err or (useChinese and "作品启动失败，请修改后重试。" or "The game failed to start. Fix it and try again.")
 			restoreMobileFeed!
 	feedOptions = {
+		onOpenDeviceLink: if App.platform != "Emscripten" then -> (require "Tools.DeviceLink.Panel").open feedHost
 		takeReceivedFile: ->
 			if allEntries.pendingPackagePath
-				path = allEntries.pendingPackagePath
-				allEntries.pendingPackagePath = nil
+				path, allEntries.pendingPackagePath = allEntries.pendingPackagePath, nil
 				return path
 			App\takeReceivedFile!
 		onSwitchMode: -> allEntries.mobileControl.pendingUIMode = false if HttpServer.wsConnectionCount == 0

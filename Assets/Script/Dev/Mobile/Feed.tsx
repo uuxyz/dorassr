@@ -65,6 +65,7 @@ interface MobileFeedOptions {
 		language: MobileProjectLanguage,
 	) => { success: true; entry: FeedEntry } | { success: false; error: string };
 	onSwitchMode?: (this: void) => void;
+	onOpenDeviceLink?: (this: void) => void;
 	onShutdown?: (this: void) => void;
 	deleteProject?: (this: void, entry: FeedEntry) => boolean;
 	onOpenWebIDE?: (this: void) => void;
@@ -799,6 +800,7 @@ export function startMobileFeed(options: MobileFeedOptions) {
 		const pages = visibleFeedPages(index, data.length, tab);
 		const headerRenderOrder = 1000;
 		const settingsActions: {tag: string; icon: Parameters<typeof GoIcon>[0]["name"]; text: string; run: (this: void) => void}[] = [
+			...(options.onOpenDeviceLink ? [{ tag: "mobile-connect", icon: "code" as const, text: zh ? "连接设备" : "Connect Device", run: options.onOpenDeviceLink }] : []),
 			{ tag: "mobile-agent-config", icon: "settings" as const, text: zh ? "Agent 配置" : "Agent settings", run: openAgentConfig },
 			...(options.onOpenWebIDE ? [{ tag: "mobile-web-ide", icon: "code" as const, text: "Web IDE", run: options.onOpenWebIDE }] : []),
 			{ tag: "mobile-feed-index-menu", icon: "files" as const, text: zh ? "作品目录" : "Game index", run: openProjectIndex },
