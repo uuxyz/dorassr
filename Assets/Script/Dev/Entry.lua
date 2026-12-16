@@ -2233,6 +2233,20 @@ local _anon_func_9 = function(allEntries) -- 1428
 	local _val_0 = allEntries.urlHandlerState -- 1428
 	return "other" == _val_0 or "error" == _val_0 -- 1428
 end -- 1428
+local _anon_func_10 = function(updateState) -- 1470
+	if updateState.available then -- 1470
+		return 460 -- 1470
+	else -- 1470
+		return 360 -- 1470
+	end -- 1470
+end -- 1470
+local _anon_func_11 = function() -- 1470
+	if App.platform ~= "Emscripten" then -- 1470
+		return 130 -- 1470
+	else -- 1470
+		return 0 -- 1470
+	end -- 1470
+end -- 1470
 do -- 1320
 	local gamepadInputWindowFlags = { -- 1321
 		"NoDecoration", -- 1321
@@ -2377,68 +2391,64 @@ do -- 1320
 								emit("AppURLHandler", "register") -- 1431
 							end -- 1430
 						end -- 1428
-						if isInEntry and updateState.available then -- 1432
+						if isInEntry and App.platform ~= "Emscripten" then -- 1432
 							SameLine() -- 1433
-							if ImGui.Button(zh and "更新可用" or "Update") then -- 1434
-								allClear() -- 1435
-								enterDemoEntry({ -- 1437
-									entryName = "SelfUpdater", -- 1437
-									fileName = Path(Content.assetPath, "Script", "Tools", "SelfUpdater") -- 1438
-								}) -- 1436
+							if Button(zh and "连接设备" or "Connect Device") then -- 1434
+								(require("Tools.DeviceLink.Panel")).open() -- 1434
 							end -- 1434
 						end -- 1432
-						if not isInEntry then -- 1439
-							SameLine() -- 1440
-							local back = Button(zh and "退出" or "Quit", Vec2(70, 30)) -- 1441
-							local currentIndex = nil -- 1442
-							for i, entry in ipairs(allEntries) do -- 1443
-								if currentEntry == entry then -- 1444
-									currentIndex = i -- 1445
-								end -- 1444
-							end -- 1443
-							if currentIndex then -- 1446
-								if currentIndex > 1 then -- 1447
-									SameLine() -- 1448
-									if Button("<<", Vec2(30, 30)) then -- 1449
-										allClear() -- 1450
-										enterDemoEntry(allEntries[currentIndex - 1]) -- 1451
-									end -- 1449
+						if isInEntry and updateState.available then -- 1435
+							SameLine() -- 1436
+							if ImGui.Button(zh and "更新可用" or "Update") then -- 1437
+								allClear() -- 1438
+								enterDemoEntry({ -- 1440
+									entryName = "SelfUpdater", -- 1440
+									fileName = Path(Content.assetPath, "Script", "Tools", "SelfUpdater") -- 1441
+								}) -- 1439
+							end -- 1437
+						end -- 1435
+						if not isInEntry then -- 1442
+							SameLine() -- 1443
+							local back = Button(zh and "退出" or "Quit", Vec2(70, 30)) -- 1444
+							local currentIndex = nil -- 1445
+							for i, entry in ipairs(allEntries) do -- 1446
+								if currentEntry == entry then -- 1447
+									currentIndex = i -- 1448
 								end -- 1447
-								if currentIndex < #allEntries then -- 1452
-									SameLine() -- 1453
-									if Button(">>", Vec2(30, 30)) then -- 1454
-										allClear() -- 1455
-										enterDemoEntry(allEntries[currentIndex + 1]) -- 1456
-									end -- 1454
-								end -- 1452
 							end -- 1446
-							SameLine() -- 1457
-							if Button(zh and "刷新" or "Reload", Vec2(70, 30)) then -- 1458
-								reloadCurrentEntry() -- 1459
-							end -- 1458
-							if back then -- 1460
-								allClear() -- 1461
-								isInEntry = true -- 1462
-								currentEntry = nil -- 1463
-							end -- 1460
-						end -- 1439
+							if currentIndex then -- 1449
+								if currentIndex > 1 then -- 1450
+									SameLine() -- 1451
+									if Button("<<", Vec2(30, 30)) then -- 1452
+										allClear() -- 1453
+										enterDemoEntry(allEntries[currentIndex - 1]) -- 1454
+									end -- 1452
+								end -- 1450
+								if currentIndex < #allEntries then -- 1455
+									SameLine() -- 1456
+									if Button(">>", Vec2(30, 30)) then -- 1457
+										allClear() -- 1458
+										enterDemoEntry(allEntries[currentIndex + 1]) -- 1459
+									end -- 1457
+								end -- 1455
+							end -- 1449
+							SameLine() -- 1460
+							if Button(zh and "刷新" or "Reload", Vec2(70, 30)) then -- 1461
+								reloadCurrentEntry() -- 1462
+							end -- 1461
+							if back then -- 1463
+								allClear() -- 1464
+								isInEntry = true -- 1465
+								currentEntry = nil -- 1466
+							end -- 1463
+						end -- 1442
 					end) -- 1418
 				end) -- 1417
 			end) -- 1416
 		end -- 1413
-		if isInEntry then -- 1465
-			local showURL = true -- 1466
-			local webIDEWidth -- 1467
-			do -- 1467
-				local base -- 1468
-				if updateState.available then -- 1468
-					base = 460 -- 1468
-				else -- 1468
-					base = 360 -- 1468
-				end -- 1468
-				local extra = 35 -- 1469
-				webIDEWidth = base + extra -- 1470
-			end -- 1467
+		if isInEntry then -- 1468
+			local showURL = true -- 1469
+			local webIDEWidth = (_anon_func_10(updateState)) + 35 + (_anon_func_11()) -- 1470
 			if width < webIDEWidth then -- 1471
 				showURL = false -- 1471
 			end -- 1471
@@ -2532,7 +2542,7 @@ do -- 1320
 					end -- 1516
 				end -- 1496
 			end) -- 1474
-		end -- 1465
+		end -- 1468
 		if not isInEntry then -- 1524
 			SetNextWindowSize(Vec2(50, 50)) -- 1525
 			SetNextWindowPos(Vec2(width - 50, height - 50)) -- 1526
@@ -3001,15 +3011,15 @@ if not (App.platform == "Emscripten") then -- 1827
 		end) -- 1833
 	end -- 1832
 end -- 1827
-local _anon_func_10 = function(saved) -- 1858
+local _anon_func_12 = function(saved) -- 1858
 	local _val_0 = saved.kind -- 1858
 	return "local" == _val_0 or "discover" == _val_0 -- 1858
 end -- 1858
-local _anon_func_11 = function(saved) -- 1862
+local _anon_func_13 = function(saved) -- 1862
 	local _val_0 = saved.activeTab -- 1862
 	return "local" == _val_0 or "discover" == _val_0 -- 1862
 end -- 1862
-local _anon_func_12 = function(webStatus) -- 2057
+local _anon_func_14 = function(webStatus) -- 2057
 	if webStatus ~= nil then -- 2057
 		return webStatus.url -- 2057
 	end -- 2057
@@ -3057,7 +3067,7 @@ startMobileUI = function() -- 1837
 		if not (ok and type(saved) == "table") then -- 1857
 			return -- 1857
 		end -- 1857
-		if type(saved.id) == "string" and _anon_func_10(saved) then -- 1858
+		if type(saved.id) == "string" and _anon_func_12(saved) then -- 1858
 			local state = { -- 1859
 				activeTab = saved.kind -- 1859
 			} -- 1859
@@ -3065,7 +3075,7 @@ startMobileUI = function() -- 1837
 			return state -- 1861
 		end -- 1858
 		local state = { -- 1862
-			activeTab = _anon_func_11(saved) and saved.activeTab or "local" -- 1862
+			activeTab = _anon_func_13(saved) and saved.activeTab or "local" -- 1862
 		} -- 1862
 		local _list_0 = { -- 1863
 			"local", -- 1863
@@ -3205,14 +3215,21 @@ startMobileUI = function() -- 1837
 		end) -- 1929
 	end -- 1888
 	feedOptions = { -- 1947
-		takeReceivedFile = function() -- 1947
-			if allEntries.pendingPackagePath then -- 1948
-				local path = allEntries.pendingPackagePath -- 1949
-				allEntries.pendingPackagePath = nil -- 1950
+		onOpenDeviceLink = (function() -- 1947
+			if App.platform ~= "Emscripten" then -- 1947
+				return function() -- 1947
+					return (require("Tools.DeviceLink.Panel")).open(feedHost) -- 1947
+				end -- 1947
+			end -- 1947
+		end)(), -- 1947
+		takeReceivedFile = function() -- 1948
+			if allEntries.pendingPackagePath then -- 1949
+				local path -- 1950
+				path, allEntries.pendingPackagePath = allEntries.pendingPackagePath, nil -- 1950
 				return path -- 1951
-			end -- 1948
+			end -- 1949
 			return App:takeReceivedFile() -- 1952
-		end, -- 1947
+		end, -- 1948
 		onSwitchMode = function() -- 1953
 			if HttpServer.wsConnectionCount == 0 then -- 1953
 				allEntries.mobileControl.pendingUIMode = false -- 1953
@@ -3386,7 +3403,7 @@ startMobileUI = function() -- 1837
 						pending = nil -- 2055
 					end -- 2055
 					return { -- 2057
-						url = _anon_func_12(webStatus), -- 2057
+						url = _anon_func_14(webStatus), -- 2057
 						pin = code, -- 2058
 						expiresIn = math.max(0, authCodeExpiresAt - now), -- 2059
 						pending = pending -- 2060
