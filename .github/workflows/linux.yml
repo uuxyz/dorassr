@@ -15,7 +15,7 @@ on:
       - 'Projects/xmake/**'
       # Platform-specific code
   pull_request:
-    branches: [ main, review/self-base-20261214 ]
+    branches: [ main, review/self-base-8571af ]
     paths:
       - '.github/workflows/linux.yml'
       - 'Source/**'
